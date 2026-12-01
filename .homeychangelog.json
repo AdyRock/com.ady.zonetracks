@@ -202,5 +202,18 @@
 		"zh": "改进了设置保存以防止未使用选项导致的错误。更好的 HTTP 错误日志记录。",
 		"ja": "未使用のオプションによるエラーを防ぐために設定の保存を改善しました。HTTP エラーのログを改善しました。",
 		"ko": "사용되지 않는 옵션으로 인한 오류를 방지하기 위해 설정 저장을 개선했습니다. HTTP 오류 로깅을 개선했습니다."
+	},
+	"1.1.6": {
+		"en": "Reduced memory usage when displaying maps and journeys. Moved map tile caching to disk while preserving existing cached tiles.",
+		"nl": "Geheugengebruik bij het weergeven van kaarten en reizen verminderd. Kaarttegels worden nu op schijf opgeslagen, met behoud van bestaande gecachte tegels.",
+		"fr": "Réduction de l'utilisation de la mémoire lors de l'affichage des cartes et des trajets. Le cache des tuiles est désormais stocké sur disque, en conservant les tuiles déjà en cache.",
+		"de": "Speicherverbrauch beim Anzeigen von Karten und Fahrten reduziert. Kartenkacheln werden jetzt auf der Festplatte zwischengespeichert, wobei vorhandene Kacheln erhalten bleiben.",
+		"es": "Se redujo el uso de memoria al mostrar mapas y viajes. La caché de mosaicos del mapa ahora se almacena en disco, conservando los mosaicos existentes.",
+		"it": "Ridotto l'utilizzo della memoria durante la visualizzazione di mappe e viaggi. La cache delle tessere della mappa viene ora salvata su disco, mantenendo le tessere esistenti.",
+		"pt": "Reduzido o uso de memória ao exibir mapas e viagens. O cache de blocos do mapa agora é armazenado em disco, preservando os blocos existentes.",
+		"ru": "Снижено потребление памяти при отображении карт и поездок. Кэш картографических плиток перенесён на диск с сохранением существующих плиток.",
+		"zh": "降低了显示地图和行程时的内存占用。地图瓦片缓存现存储在磁盘上，并保留已有的缓存瓦片。",
+		"ja": "地図や移動履歴の表示時のメモリ使用量を削減しました。既存のキャッシュを保持したまま、地図タイルのキャッシュをディスクに移しました。",
+		"ko": "지도와 이동 경로를 표시할 때 메모리 사용량을 줄였습니다. 기존 캐시 타일을 유지하면서 지도 타일 캐시를 디스크로 옮겼습니다."
 	}
 }

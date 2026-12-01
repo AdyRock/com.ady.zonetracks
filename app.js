@@ -8,8 +8,11 @@ if (process.env.DEBUG === '1')
 
 const Homey = require('homey');
 const { randomUUID } = require('crypto');
+const { getHeapStatistics } = require('v8');
 const { createConnector, CONNECTION_METHOD_HTTP } = require('./lib/connectors');
-const { buildJourneys, clearTileMemoryCache, initializeTileCache } = require('./lib/mapImage');
+const {
+	buildJourneys, clearTileMemoryCache, initializeTileCache, getRenderStats, getTileStats,
+} = require('./lib/mapImage');
 
 const SETTINGS_KEYS = [
 	'connectionMethod',
@@ -78,7 +81,7 @@ module.exports = class MyApp extends Homey.App
 		this.mqttActiveTopics = new Set();
 		this.connectionStatus = { connected: false, connecting: true, method: null, error: null };
 		this.memoryWarningPromise = null;
-		initializeTileCache(this.homey.settings);
+		await initializeTileCache(this.homey.settings);
 
 		// Default "logsEnabled" to false on first run, so its state is explicit and predictable
 		// rather than relying on an unset setting happening to be falsy.
@@ -148,7 +151,11 @@ module.exports = class MyApp extends Homey.App
 
 	_onMemoryWarning()
 	{
-		this._logError('Memory warning received');
+		this._logError('Memory warning received', {
+			heap: getHeapStatistics(),
+			rendering: getRenderStats(),
+			tileCache: getTileStats(),
+		});
 		if (this.memoryWarningPromise)
 		{
 			this._log('Memory warning handling is already in progress');
@@ -168,7 +175,7 @@ module.exports = class MyApp extends Homey.App
 		const releasedTiles = clearTileMemoryCache();
 		const devices = this.homey.drivers.getDriver('user').getDevices();
 		devices.forEach((device) => device.pauseMapImageRefreshes());
-		this._logError(`Memory warning resolved: released ${releasedTiles} in-memory map tile(s) and paused automatic map refreshes without deleting cached tiles or track history`);
+		this._logError(`Memory warning mitigation applied: released ${releasedTiles} in-memory map tile(s) and paused automatic map refreshes without deleting cached tiles or track history`);
 	}
 
 	/**

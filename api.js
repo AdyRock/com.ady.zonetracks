@@ -1,6 +1,9 @@
 'use strict';
 
-const { clearTileCache, fetchTileBuffer, getTileStats } = require('./lib/mapImage');
+const { getHeapStatistics } = require('v8');
+const {
+	clearTileCache, fetchTileBuffer, getTileStats, getRenderStats,
+} = require('./lib/mapImage');
 
 module.exports = {
 
@@ -93,11 +96,25 @@ module.exports = {
 			? process._getActiveHandles() : [];
 		const activeRequests = typeof process._getActiveRequests === 'function'
 			? process._getActiveRequests() : [];
+		// Homey's sandbox can make memoryUsage() fail when /proc is unavailable.
+		const heap = getHeapStatistics();
 		return {
 			memory,
 			memoryError,
 			memoryMiB: memory && Object.fromEntries(Object.entries(memory)
 				.map(([key, value]) => [key, Number((value / (1024 * 1024)).toFixed(2))])),
+			heap,
+			heapMiB: Object.fromEntries([
+				'total_heap_size', 'used_heap_size', 'total_physical_size',
+				'heap_size_limit', 'malloced_memory', 'peak_malloced_memory', 'external_memory',
+			].map((key) => [key, Number((heap[key] / (1024 * 1024)).toFixed(2))])),
+			runtime: {
+				node: process.version,
+				platform: process.platform,
+				arch: process.arch,
+				uptimeSeconds: Math.round(process.uptime()),
+			},
+			rendering: getRenderStats(),
 			activeHandleTypes: activeHandles.map((handle) => handle.constructor && handle.constructor.name),
 			activeRequestTypes: activeRequests.map((request) => request.constructor && request.constructor.name),
 			tileCache: getTileStats(),

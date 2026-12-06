@@ -215,5 +215,18 @@
 		"zh": "降低了显示地图和行程时的内存占用。地图瓦片缓存现存储在磁盘上，并保留已有的缓存瓦片。",
 		"ja": "地図や移動履歴の表示時のメモリ使用量を削減しました。既存のキャッシュを保持したまま、地図タイルのキャッシュをディスクに移しました。",
 		"ko": "지도와 이동 경로를 표시할 때 메모리 사용량을 줄였습니다. 기존 캐시 타일을 유지하면서 지도 타일 캐시를 디스크로 옮겼습니다."
+	},
+	"1.1.7": {
+		"en": "Added timed entered/left zone Flow cards for individual users and at app level, with seconds/minutes selection. Timers cancel when the person crosses back.",
+		"nl": "Getimede Flow-kaarten voor het betreden en verlaten van zones toegevoegd voor individuele gebruikers en op app-niveau, met keuze uit seconden/minuten. Timers worden geannuleerd wanneer de persoon terugkeert.",
+		"fr": "Ajout de cartes Flow temporisées d'entrée et de sortie de zone pour chaque utilisateur et au niveau de l'application, avec choix des secondes/minutes. Les minuteries sont annulées si la personne retraverse la limite.",
+		"de": "Zeitgesteuerte Flow-Karten für das Betreten und Verlassen von Zonen für einzelne Benutzer und auf App-Ebene hinzugefügt, mit Auswahl von Sekunden/Minuten. Timer werden beim erneuten Überqueren der Grenze abgebrochen.",
+		"es": "Se añadieron tarjetas Flow temporizadas de entrada y salida de zonas para usuarios individuales y a nivel de aplicación, con selección de segundos/minutos. Los temporizadores se cancelan si la persona vuelve a cruzar el límite.",
+		"it": "Aggiunte schede Flow temporizzate per l'ingresso e l'uscita dalle zone per singoli utenti e a livello di app, con scelta di secondi/minuti. I timer vengono annullati se la persona riattraversa il confine.",
+		"pt": "Adicionados cartões Flow temporizados de entrada e saída de zonas para utilizadores individuais e ao nível da aplicação, com seleção de segundos/minutos. Os temporizadores são cancelados se a pessoa voltar a cruzar o limite.",
+		"ru": "Добавлены карточки Flow с таймером для входа в зону и выхода из неё для отдельных пользователей и на уровне приложения, с выбором секунд/минут. Таймеры отменяются при обратном пересечении границы зоны.",
+		"zh": "新增个人用户和应用级别的区域进入/离开计时 Flow 卡片，可选择秒或分钟。人员反向跨越区域边界时，计时器会取消。",
+		"ja": "個々のユーザーとアプリ全体に、秒/分を選択できるゾーン入退出のタイマー付き Flow カードを追加しました。境界を逆方向に越えるとタイマーはキャンセルされます。",
+		"ko": "개별 사용자 및 앱 수준에 초/분을 선택할 수 있는 구역 진입/이탈 타이머 Flow 카드를 추가했습니다. 구역 경계를 다시 넘어가면 타이머가 취소됩니다."
 	}
 }

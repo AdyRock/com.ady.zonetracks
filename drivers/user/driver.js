@@ -1,6 +1,7 @@
 'use strict';
 
 const Homey = require('homey');
+const { selectedZoneName, zoneDurationMs } = require('../../lib/zoneFlow');
 
 module.exports = class UserDriver extends Homey.Driver
 {
@@ -15,10 +16,16 @@ module.exports = class UserDriver extends Homey.Driver
 				.filter((waypoint) => waypoint.desc.toLowerCase().includes(search))
 				.map((waypoint) => ({ name: waypoint.desc, id: waypoint.desc }));
 		};
-		for (const cardId of ['entered_zone', 'left_zone', 'zone_changed'])
+		for (const cardId of ['entered_zone', 'left_zone', 'zone_changed', 'entered_zone_for', 'left_zone_for'])
 		{
 			const triggerCard = this.homey.flow.getDeviceTriggerCard(cardId);
 			triggerCard.registerArgumentAutocompleteListener('zone', autocompleteZones);
+			if (cardId.endsWith('_for'))
+			{
+				triggerCard.registerRunListener(async (args, state) =>
+					selectedZoneName(args.zone) === selectedZoneName(state.zone)
+					&& zoneDurationMs(args) === state.durationMs);
+			}
 		}
 
 		const conditionCard = this.homey.flow.getConditionCard('zone_is');
@@ -30,8 +37,7 @@ module.exports = class UserDriver extends Homey.Driver
 				.split(',')
 				.map((zone) => zone.trim().toLowerCase())
 				.filter(Boolean);
-			const selectedZoneValue = args.zone && typeof args.zone === 'object' ? (args.zone.id || args.zone.name) : args.zone;
-			const selectedZone = String(selectedZoneValue || '').trim().toLowerCase();
+			const selectedZone = selectedZoneName(args.zone);
 			return currentZones.includes(selectedZone);
 		});
 	}

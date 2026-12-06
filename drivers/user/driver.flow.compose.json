@@ -141,6 +141,190 @@
 				]
 			},
 			{
+				"id": "entered_zone_for",
+				"title": {
+					"en": "Entered zone for a duration",
+					"no": "Har vært i sonen en viss tid",
+					"nl": "Een bepaalde tijd in de zone",
+					"de": "Seit einer bestimmten Zeit in der Zone",
+					"fr": "Dans la zone depuis une durée",
+					"es": "Dentro de la zona durante un tiempo",
+					"pt": "Dentro da zona por um período",
+					"it": "Nella zona da un certo tempo",
+					"pl": "W strefie przez określony czas",
+					"ru": "В зоне в течение заданного времени",
+					"ko": "일정 시간 동안 구역 안에 있음"
+				},
+				"titleFormatted": {
+					"en": "Entered [[zone]] zone for [[duration]] [[unit]]",
+					"no": "Har vært i [[zone]]-sonen i [[duration]] [[unit]]",
+					"nl": "In [[zone]] zone gedurende [[duration]] [[unit]]",
+					"de": "Seit [[duration]] [[unit]] in der Zone [[zone]]",
+					"fr": "Dans la zone [[zone]] depuis [[duration]] [[unit]]",
+					"es": "Dentro de la zona [[zone]] durante [[duration]] [[unit]]",
+					"pt": "Dentro da zona [[zone]] por [[duration]] [[unit]]",
+					"it": "Nella zona [[zone]] da [[duration]] [[unit]]",
+					"pl": "W strefie [[zone]] przez [[duration]] [[unit]]",
+					"ru": "В зоне [[zone]] в течение [[duration]] [[unit]]",
+					"ko": "[[duration]] [[unit]] 동안 [[zone]] 구역 안에 있음"
+				},
+				"args": [
+					{
+						"name": "zone",
+						"type": "autocomplete",
+						"title": {
+							"en": "zone",
+							"no": "Sone (waypoint)",
+							"nl": "zone",
+							"de": "zone",
+							"fr": "Zone (point de repère)",
+							"es": "Zona (waypoint)",
+							"pt": "Zona (waypoint)",
+							"it": "Zona (waypoint)",
+							"pl": "Strefa (waypoint)",
+							"ru": "Зона (waypoint)",
+							"ko": "구역(웨이포인트)"
+						}
+					},
+					{
+						"name": "duration",
+						"type": "number",
+						"min": 1,
+						"title": {
+							"en": "Duration", "no": "Varighet", "nl": "Duur", "de": "Dauer",
+							"fr": "Durée", "es": "Duración", "pt": "Duração", "it": "Durata",
+							"pl": "Czas", "ru": "Длительность", "ko": "시간"
+						}
+					},
+					{
+						"name": "unit",
+						"type": "dropdown",
+						"values": [
+							{
+								"id": "seconds",
+								"title": {
+									"en": "seconds", "no": "sekunder", "nl": "seconden", "de": "Sekunden",
+									"fr": "secondes", "es": "segundos", "pt": "segundos", "it": "secondi",
+									"pl": "sekund", "ru": "секунд", "ko": "초"
+								}
+							},
+							{
+								"id": "minutes",
+								"title": {
+									"en": "minutes", "no": "minutter", "nl": "minuten", "de": "Minuten",
+									"fr": "minutes", "es": "minutos", "pt": "minutos", "it": "minuti",
+									"pl": "minut", "ru": "минут", "ko": "분"
+								}
+							}
+						]
+					}
+				],
+				"tokens": [
+					{
+						"name": "zone",
+						"type": "string",
+						"title": {
+							"en": "zone", "no": "sone (waypoint)", "nl": "zone", "de": "zone",
+							"fr": "zone (point de repère)", "es": "zona (waypoint)", "pt": "zona (waypoint)",
+							"it": "zona (waypoint)", "pl": "strefa (waypoint)", "ru": "зона (waypoint)", "ko": "구역(웨이포인트)"
+						},
+						"example": { "en": "Home" }
+					}
+				]
+			},
+			{
+				"id": "left_zone_for",
+				"title": {
+					"en": "Left zone for a duration",
+					"no": "Har vært utenfor sonen en viss tid",
+					"nl": "Een bepaalde tijd buiten de zone",
+					"de": "Seit einer bestimmten Zeit außerhalb der Zone",
+					"fr": "Hors de la zone depuis une durée",
+					"es": "Fuera de la zona durante un tiempo",
+					"pt": "Fora da zona por um período",
+					"it": "Fuori dalla zona da un certo tempo",
+					"pl": "Poza strefą przez określony czas",
+					"ru": "Вне зоны в течение заданного времени",
+					"ko": "일정 시간 동안 구역 밖에 있음"
+				},
+				"titleFormatted": {
+					"en": "Left [[zone]] zone for [[duration]] [[unit]]",
+					"no": "Har vært utenfor [[zone]]-sonen i [[duration]] [[unit]]",
+					"nl": "Buiten [[zone]] zone gedurende [[duration]] [[unit]]",
+					"de": "Seit [[duration]] [[unit]] außerhalb der Zone [[zone]]",
+					"fr": "Hors de la zone [[zone]] depuis [[duration]] [[unit]]",
+					"es": "Fuera de la zona [[zone]] durante [[duration]] [[unit]]",
+					"pt": "Fora da zona [[zone]] por [[duration]] [[unit]]",
+					"it": "Fuori dalla zona [[zone]] da [[duration]] [[unit]]",
+					"pl": "Poza strefą [[zone]] przez [[duration]] [[unit]]",
+					"ru": "Вне зоны [[zone]] в течение [[duration]] [[unit]]",
+					"ko": "[[duration]] [[unit]] 동안 [[zone]] 구역 밖에 있음"
+				},
+				"args": [
+					{
+						"name": "zone",
+						"type": "autocomplete",
+						"title": {
+							"en": "zone",
+							"no": "Sone (waypoint)",
+							"nl": "zone",
+							"de": "zone",
+							"fr": "Zone (point de repère)",
+							"es": "Zona (waypoint)",
+							"pt": "Zona (waypoint)",
+							"it": "Zona (waypoint)",
+							"pl": "Strefa (waypoint)",
+							"ru": "Зона (waypoint)",
+							"ko": "구역(웨이포인트)"
+						}
+					},
+					{
+						"name": "duration",
+						"type": "number",
+						"min": 1,
+						"title": {
+							"en": "Duration", "no": "Varighet", "nl": "Duur", "de": "Dauer",
+							"fr": "Durée", "es": "Duración", "pt": "Duração", "it": "Durata",
+							"pl": "Czas", "ru": "Длительность", "ko": "시간"
+						}
+					},
+					{
+						"name": "unit",
+						"type": "dropdown",
+						"values": [
+							{
+								"id": "seconds",
+								"title": {
+									"en": "seconds", "no": "sekunder", "nl": "seconden", "de": "Sekunden",
+									"fr": "secondes", "es": "segundos", "pt": "segundos", "it": "secondi",
+									"pl": "sekund", "ru": "секунд", "ko": "초"
+								}
+							},
+							{
+								"id": "minutes",
+								"title": {
+									"en": "minutes", "no": "minutter", "nl": "minuten", "de": "Minuten",
+									"fr": "minutes", "es": "minutos", "pt": "minutos", "it": "minuti",
+									"pl": "minut", "ru": "минут", "ko": "분"
+								}
+							}
+						]
+					}
+				],
+				"tokens": [
+					{
+						"name": "zone",
+						"type": "string",
+						"title": {
+							"en": "zone", "no": "sone (waypoint)", "nl": "zone", "de": "zone",
+							"fr": "zone (point de repère)", "es": "zona (waypoint)", "pt": "zona (waypoint)",
+							"it": "zona (waypoint)", "pl": "strefa (waypoint)", "ru": "зона (waypoint)", "ko": "구역(웨이포인트)"
+						},
+						"example": { "en": "Home" }
+					}
+				]
+			},
+			{
 				"id": "zone_changed",
 				"title": {
 					"en": "zone changed",

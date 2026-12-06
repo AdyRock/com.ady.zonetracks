@@ -9,6 +9,7 @@ if (process.env.DEBUG === '1')
 const Homey = require('homey');
 const { randomUUID } = require('crypto');
 const { getHeapStatistics } = require('v8');
+const { zoneDurationMs } = require('./lib/zoneFlow');
 const { createConnector, CONNECTION_METHOD_HTTP } = require('./lib/connectors');
 const {
 	buildJourneys, clearTileMemoryCache, initializeTileCache, getRenderStats, getTileStats,
@@ -74,6 +75,7 @@ module.exports = class MyApp extends Homey.App
 		this.reconnectTimer = null;
 		this.personEnteredZoneCard = this.homey.flow.getTriggerCard('person_entered_zone');
 		this.personLeftZoneCard = this.homey.flow.getTriggerCard('person_left_zone');
+		this._registerTimedPersonZoneCards();
 		this.lastLocations = new Map();
 		this.locationUpdateQueues = new Map();
 		this.processedLocationIds = new Map();
@@ -1012,6 +1014,15 @@ module.exports = class MyApp extends Homey.App
 		if (identifiers.length > 100) identifiers.shift();
 		this.processedLocationIds.set(key, identifiers);
 		return false;
+	}
+
+	_registerTimedPersonZoneCards()
+	{
+		for (const id of ['person_entered_zone_for', 'person_left_zone_for'])
+		{
+			this.homey.flow.getTriggerCard(id).registerRunListener(async (args, state) =>
+				zoneDurationMs(args) === state.durationMs);
+		}
 	}
 
 	async triggerPersonZoneEvent(type, deviceName, zone)

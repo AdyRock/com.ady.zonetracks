@@ -1,0 +1,85 @@
+{
+	"id": "person_entered_zone_for",
+	"title": {
+		"en": "A person entered a zone for a duration",
+		"no": "En person har vært i en sone en viss tid",
+		"nl": "Iemand is een bepaalde tijd in een zone",
+		"de": "Eine Person ist seit einer bestimmten Zeit in einer Zone",
+		"fr": "Une personne est dans une zone depuis une durée",
+		"es": "Una persona está dentro de una zona durante un tiempo",
+		"pt": "Uma pessoa está dentro de uma zona por um período",
+		"it": "Una persona è in una zona da un certo tempo",
+		"pl": "Osoba jest w strefie przez określony czas",
+		"ru": "Человек в зоне в течение заданного времени",
+		"ko": "사람이 일정 시간 동안 구역 안에 있음"
+	},
+	"titleFormatted": {
+		"en": "A person entered a zone for [[duration]] [[unit]]",
+		"no": "En person har vært i en sone i [[duration]] [[unit]]",
+		"nl": "Iemand is gedurende [[duration]] [[unit]] in een zone",
+		"de": "Eine Person ist seit [[duration]] [[unit]] in einer Zone",
+		"fr": "Une personne est dans une zone depuis [[duration]] [[unit]]",
+		"es": "Una persona está dentro de una zona durante [[duration]] [[unit]]",
+		"pt": "Uma pessoa está dentro de uma zona por [[duration]] [[unit]]",
+		"it": "Una persona è in una zona da [[duration]] [[unit]]",
+		"pl": "Osoba jest w strefie przez [[duration]] [[unit]]",
+		"ru": "Человек в зоне в течение [[duration]] [[unit]]",
+		"ko": "사람이 [[duration]] [[unit]] 동안 구역 안에 있음"
+	},
+	"args": [
+		{
+			"name": "duration",
+			"type": "number",
+			"min": 1,
+			"title": {
+				"en": "Duration", "no": "Varighet", "nl": "Duur", "de": "Dauer",
+				"fr": "Durée", "es": "Duración", "pt": "Duração", "it": "Durata",
+				"pl": "Czas", "ru": "Длительность", "ko": "시간"
+			}
+		},
+		{
+			"name": "unit",
+			"type": "dropdown",
+			"values": [
+				{
+					"id": "seconds",
+					"title": {
+						"en": "seconds", "no": "sekunder", "nl": "seconden", "de": "Sekunden",
+						"fr": "secondes", "es": "segundos", "pt": "segundos", "it": "secondi",
+						"pl": "sekund", "ru": "секунд", "ko": "초"
+					}
+				},
+				{
+					"id": "minutes",
+					"title": {
+						"en": "minutes", "no": "minutter", "nl": "minuten", "de": "Minuten",
+						"fr": "minutes", "es": "minutos", "pt": "minutos", "it": "minuti",
+						"pl": "minut", "ru": "минут", "ko": "분"
+					}
+				}
+			]
+		}
+	],
+	"tokens": [
+		{
+			"name": "user",
+			"type": "string",
+			"title": {
+				"en": "user", "no": "bruker", "nl": "gebruiker", "de": "Benutzer",
+				"fr": "utilisateur", "es": "usuario", "pt": "usuário", "it": "utente",
+				"pl": "użytkownik", "ru": "пользователь", "ko": "사용자"
+			},
+			"example": { "en": "Adrian" }
+		},
+		{
+			"name": "zone",
+			"type": "string",
+			"title": {
+				"en": "zone", "no": "sone (waypoint)", "nl": "zone", "de": "zone",
+				"fr": "zone (point de repère)", "es": "zona (waypoint)", "pt": "zona (waypoint)",
+				"it": "zona (waypoint)", "pl": "strefa (waypoint)", "ru": "зона (waypoint)", "ko": "구역(웨이포인트)"
+			},
+			"example": { "en": "Home" }
+		}
+	]
+}

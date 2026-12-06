@@ -6,6 +6,7 @@ const { filterLocation } = require('../../lib/filterLocation');
 const { confirmZoneChange } = require('../../lib/confirmZones');
 const { renderUserMapImage, renderJourneyMapImage, buildJourneys } = require('../../lib/mapImage');
 const { readTrack, splitTrack } = require('../../lib/trackStorage');
+const { selectedZoneName, zoneDurationMs } = require('../../lib/zoneFlow');
 
 const TRACK_MIN_DISTANCE_METERS = 50;
 const TRACK_MAX_POINTS = 1000;
@@ -27,6 +28,7 @@ module.exports = class UserDevice extends Homey.Device
 	// onInit runs - MQTT location reports can reach _considerZoneChange (via the app/driver's
 	// device list) before this device's own onInit has had a chance to execute.
 	zoneSyncGraceUntil = Date.now() + ZONE_SYNC_GRACE_MS;
+	timedZoneEvents = new Map();
 
 	async onInit()
 	{
@@ -67,6 +69,7 @@ module.exports = class UserDevice extends Homey.Device
 
 	async onUninit()
 	{
+		this._clearTimedZoneEvents();
 		if (this.speedStaleTimer)
 		{
 			clearTimeout(this.speedStaleTimer);
@@ -87,6 +90,7 @@ module.exports = class UserDevice extends Homey.Device
 
 	async onDeleted()
 	{
+		this._clearTimedZoneEvents();
 		for (const image of [this.mapImage, ...(this.journeyImages || [])])
 		{
 			if (image)
@@ -385,6 +389,7 @@ module.exports = class UserDevice extends Homey.Device
 
 		if (silent)
 		{
+			this._clearTimedZoneEvents();
 			if (previousZones.join(',') !== regions.join(','))
 			{
 				this.log(`Resynced zone to ${zone} on startup without triggering flows`);
@@ -394,6 +399,17 @@ module.exports = class UserDevice extends Homey.Device
 
 		const enteredZones = regions.filter((current) => !previousZoneSet.has(current.toLowerCase()));
 		const leftZones = previousZones.filter((previous) => !currentZoneSet.has(previous.toLowerCase()));
+		for (const [event, zones] of [['entered', enteredZones], ['left', leftZones]])
+		{
+			for (const changedZone of zones)
+			{
+				for (const appLevel of [false, true])
+				{
+					this._scheduleTimedZoneEvent(event, changedZone, appLevel)
+						.catch((err) => this.error('Failed to schedule timed zone Flow', err));
+				}
+			}
+		}
 		for (const enteredZone of enteredZones)
 		{
 			const triggerCard = this.homey.flow.getDeviceTriggerCard('entered_zone');
@@ -405,6 +421,76 @@ module.exports = class UserDevice extends Homey.Device
 			const triggerCard = this.homey.flow.getDeviceTriggerCard('left_zone');
 			await triggerCard.trigger(this, { zone: leftZone }, { zone: leftZone });
 			await this.homey.app.triggerPersonZoneEvent('left', this.getName(), leftZone);
+		}
+	}
+
+	_clearTimedZoneEvents()
+	{
+		for (const entry of this.timedZoneEvents.values())
+		{
+			for (const timer of entry.timers) clearTimeout(timer);
+		}
+		this.timedZoneEvents.clear();
+	}
+
+	async _scheduleTimedZoneEvent(event, zone, appLevel = false)
+	{
+		const zoneName = selectedZoneName(zone);
+		const key = `${appLevel ? 'person' : 'device'}:${zoneName}`;
+		const previous = this.timedZoneEvents.get(key);
+		if (previous)
+		{
+			for (const timer of previous.timers) clearTimeout(timer);
+		}
+		const entry = { timers: new Set(), startedAt: Date.now() };
+		this.timedZoneEvents.set(key, entry);
+		try
+		{
+			const card = appLevel
+				? this.homey.flow.getTriggerCard(`person_${event}_zone_for`)
+				: this.homey.flow.getDeviceTriggerCard(`${event}_zone_for`);
+			const argumentValues = await (appLevel ? card.getArgumentValues() : card.getArgumentValues(this));
+			if (this.timedZoneEvents.get(key) !== entry) return;
+			const durations = new Set(argumentValues
+				.filter((args) => appLevel || selectedZoneName(args.zone) === zoneName)
+				.map(zoneDurationMs));
+			if (!durations.size)
+			{
+				this.timedZoneEvents.delete(key);
+				return;
+			}
+			for (const durationMs of durations)
+			{
+				const deadline = entry.startedAt + durationMs;
+				const schedule = () =>
+				{
+					// Node clamps longer timeouts to 1 ms, so wait in chunks for long durations.
+					const timer = setTimeout(() =>
+					{
+						entry.timers.delete(timer);
+						if (this.timedZoneEvents.get(key) !== entry) return;
+						if (Date.now() < deadline)
+						{
+							schedule();
+							return;
+						}
+						if (!entry.timers.size) this.timedZoneEvents.delete(key);
+						const state = { zone, durationMs };
+						const triggered = appLevel
+							? card.trigger({ user: this.getName(), zone }, state)
+							: card.trigger(this, { zone }, state);
+						triggered
+							.catch((err) => this.error('Failed to trigger timed zone Flow', err));
+					}, Math.min(Math.max(0, deadline - Date.now()), 2147483647));
+					entry.timers.add(timer);
+				};
+				schedule();
+			}
+		}
+		catch (err)
+		{
+			if (this.timedZoneEvents.get(key) === entry) this.timedZoneEvents.delete(key);
+			throw err;
 		}
 	}
 

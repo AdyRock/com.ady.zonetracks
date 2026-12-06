@@ -81,10 +81,9 @@ test('live maps and journeys share cached tiles without detaching their buffers'
 {
 	const location = { lat: 52, lon: 0 };
 	const first = PNG.sync.read(await map.renderUserMapImage({ location, track: [], zone: 'Home' }));
-	const fetched = fetchCount;
-	assert.ok(fetched > 0);
-	assert.equal(first.width, 600);
-	assert.equal(first.height, 600);
+	assert.ok(fetchCount > 0);
+	assert.equal(first.width, 480);
+	assert.equal(first.height, 480);
 	assert.deepEqual([...first.data.subarray(0, 4)], [90, 130, 170, 255]);
 
 	const journey = {
@@ -96,9 +95,13 @@ test('live maps and journeys share cached tiles without detaching their buffers'
 		],
 	};
 	const second = PNG.sync.read(await map.renderJourneyMapImage({ journey }));
-	assert.equal(fetchCount, fetched);
+	const afterJourney = fetchCount;
 	assert.deepEqual([...second.data.subarray(0, 4)], [90, 130, 170, 255]);
-	assert.ok(map.getTileStats().cacheHits > 0);
+	const hitsBeforeRepeat = map.getTileStats().cacheHits;
+	const repeated = PNG.sync.read(await map.renderUserMapImage({ location, track: [], zone: 'Home' }));
+	assert.equal(fetchCount, afterJourney);
+	assert.deepEqual([...repeated.data.subarray(0, 4)], [90, 130, 170, 255]);
+	assert.ok(map.getTileStats().cacheHits > hitsBeforeRepeat);
 	assert.ok(map.getTileStats().memoryCacheBytes > 0);
 	assert.ok(map.getTileStats().diskCacheBytes > 0);
 	assert.equal(map.getTileStats().storedBase64Bytes, 0);
@@ -130,7 +133,7 @@ test('tile failures are reported to the caller while still producing a map', asy
 		location: { lat: 52, lon: 0 },
 		onError: (err) => errors.push(err),
 	});
-	assert.equal(PNG.sync.read(buffer).width, 600);
+	assert.equal(PNG.sync.read(buffer).width, 480);
 	assert.ok(errors.length > 0);
 	assert.ok(errors.every((err) => err instanceof Error && err.message === fetchError.message));
 });
@@ -152,7 +155,7 @@ test('an unexpected worker exit rejects instead of leaving the render queue bloc
 {
 	terminateNextWorker = true;
 	await assert.rejects(map.renderUserMapImage({}), /Map renderer exited without an image/);
-	assert.equal(PNG.sync.read(await map.renderUserMapImage({})).width, 600);
+	assert.equal(PNG.sync.read(await map.renderUserMapImage({})).width, 480);
 });
 
 test('a throwing tile-error handler rejects and tears down its worker', async () =>
@@ -237,4 +240,53 @@ test('expired disk entries retain conditional revalidation after migration', asy
 	await map.initializeTileCache(storage, userdataPath);
 	assert.deepEqual(await map.fetchTileBuffer(16, 0, 0), tileBuffer);
 	assert.equal(revalidations, 1);
+});
+
+test('recent journeys scan backward without copying every stored point', () =>
+{
+	const oldJourney = Array.from({ length: 500 }, (_, index) => ({
+		lat: 52,
+		lon: index / 10000,
+		timestamp: 1000 + (index * 1000),
+	}));
+	const newestJourney = [
+		{ lat: 53, lon: 0, timestamp: 700000 },
+		{ lat: 53, lon: 0.001, timestamp: 701000 },
+	];
+	const journeys = map.buildRecentJourneys([...oldJourney, ...newestJourney], 30000, 2);
+
+	assert.equal(journeys.length, 2);
+	assert.deepEqual(journeys[0].points, newestJourney);
+	assert.equal(journeys[1].start, oldJourney[0].timestamp);
+	assert.equal(journeys[1].end, oldJourney.at(-1).timestamp);
+	assert.equal(journeys[1].points.length, 400);
+	assert.deepEqual(journeys[1].points[0], oldJourney[100]);
+	assert.deepEqual(journeys[1].points.at(-1), oldJourney.at(-1));
+});
+
+test('concurrent requests for the same tile share one upstream response', async (t) =>
+{
+	let releases;
+	const gate = new Promise((resolve) => { releases = resolve; });
+	let requests = 0;
+	t.mock.method(global, 'fetch', async () =>
+	{
+		requests++;
+		await gate;
+		return {
+			ok: true,
+			status: 200,
+			headers: new Map(),
+			arrayBuffer: async () => tileBuffer,
+		};
+	});
+
+	const first = map.fetchTileBuffer(16, 123, 456);
+	const second = map.fetchTileBuffer(16, 123, 456);
+	await Promise.resolve();
+	releases();
+	const buffers = await Promise.all([first, second]);
+	assert.deepEqual(buffers, [tileBuffer, tileBuffer]);
+	assert.equal(requests, 1);
+	assert.ok(map.getTileStats().coalesced > 0);
 });

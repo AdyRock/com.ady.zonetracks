@@ -4,7 +4,7 @@ const Homey = require('homey');
 const { distanceMeters } = require('../../lib/geo');
 const { filterLocation } = require('../../lib/filterLocation');
 const { confirmZoneChange } = require('../../lib/confirmZones');
-const { renderUserMapImage, renderJourneyMapImage, buildJourneys } = require('../../lib/mapImage');
+const { renderUserMapImage, renderJourneyMapImage, buildRecentJourneys } = require('../../lib/mapImage');
 const { readTrack, splitTrack } = require('../../lib/trackStorage');
 const { selectedZoneName, zoneDurationMs } = require('../../lib/zoneFlow');
 
@@ -40,6 +40,7 @@ module.exports = class UserDevice extends Homey.Device
 		this.latestVelocityKmh = null;
 		this.pendingLocation = null;
 		this.pendingZoneChange = null;
+		this.trackHistory = readTrack(this.getStoreValue('track'), this.getStoreValue('trackArchive'));
 		// Zone changes seen before this time just resync to the current zone, they must never
 		// re-fire entered/left flows for transitions that happened/queued while the app was down.
 		this.zoneSyncGraceUntil = Date.now() + ZONE_SYNC_GRACE_MS;
@@ -58,9 +59,9 @@ module.exports = class UserDevice extends Homey.Device
 		await this.homey.app.restoreImportedUser(this).catch(this.error);
 		await this._initializeZonesFromLastCoordinates();
 
-		this._loadTrackingSettings();
+		await this._loadTrackingSettings();
 		await this.replaceTrackHistory(this.getTrackHistory());
-		this.onAppSettingsChanged = () => this._loadTrackingSettings();
+		this.onAppSettingsChanged = () => this._loadTrackingSettings().catch(this.error);
 		this.homey.settings.on('set', this.onAppSettingsChanged);
 		await this._setupImages().catch(this.error);
 		await this._refreshHttpEndpoint().catch(this.error);
@@ -86,6 +87,7 @@ module.exports = class UserDevice extends Homey.Device
 		{
 			this.homey.settings.off('set', this.onAppSettingsChanged);
 		}
+		this.trackHistory = null;
 	}
 
 	async onDeleted()
@@ -100,6 +102,7 @@ module.exports = class UserDevice extends Homey.Device
 		}
 		this.mapImage = null;
 		this.journeyImages = [];
+		this.trackHistory = null;
 	}
 
 	async _createImage(render)
@@ -168,8 +171,7 @@ module.exports = class UserDevice extends Homey.Device
 	{
 		const gapMinutes = Number(this.homey.settings.get('journeyGapMinutes')) || 30;
 		// Oldest first, so reading down the list follows the user forwards in time.
-		return buildJourneys(this.getTrackHistory(), gapMinutes * 60 * 1000)
-			.slice(0, JOURNEY_IMAGE_COUNT)
+		return buildRecentJourneys(this.getTrackHistory(), gapMinutes * 60 * 1000, JOURNEY_IMAGE_COUNT)
 			.reverse();
 	}
 
@@ -666,14 +668,14 @@ module.exports = class UserDevice extends Homey.Device
 		this.homey.api.realtime('tracks_updated', null);
 	}
 
-	_loadTrackingSettings()
+	async _loadTrackingSettings()
 	{
 		this.trackMinDistance = Number(this.homey.settings.get('trackMinDistance')) || TRACK_MIN_DISTANCE_METERS;
 		const newMaxPoints = Number(this.homey.settings.get('trackMaxPoints')) || TRACK_MAX_POINTS;
 		if (newMaxPoints !== this.trackMaxPoints)
 		{
 			this.trackMaxPoints = newMaxPoints;
-			this.trimTrackToMaxPoints().catch(this.error);
+			await this.trimTrackToMaxPoints();
 		} else
 		{
 			this.trackMaxPoints = newMaxPoints;
@@ -686,16 +688,7 @@ module.exports = class UserDevice extends Homey.Device
 		const removedPoints = Math.max(0, track.length - maxPoints);
 		if (removedPoints > 0)
 		{
-			const retainedTrack = track
-				.map((point, index) => ({ point, index }))
-				.sort((first, second) =>
-				{
-					const firstTimestamp = Number.isFinite(first.point.timestamp) ? first.point.timestamp : 0;
-					const secondTimestamp = Number.isFinite(second.point.timestamp) ? second.point.timestamp : 0;
-					return firstTimestamp - secondTimestamp || first.index - second.index;
-				})
-				.slice(-maxPoints)
-				.map(({ point }) => point);
+			const retainedTrack = track.slice(-maxPoints);
 			await this.replaceTrackHistory(retainedTrack, maxPoints);
 			this.homey.api.realtime('tracks_updated', null);
 		}
@@ -704,17 +697,32 @@ module.exports = class UserDevice extends Homey.Device
 
 	getTrackHistory()
 	{
-		return readTrack(this.getStoreValue('track'), this.getStoreValue('trackArchive'));
+		if (!this.trackHistory)
+		{
+			this.trackHistory = readTrack(this.getStoreValue('track'), this.getStoreValue('trackArchive'));
+		}
+		return this.trackHistory;
+	}
+
+	releaseTrackHistoryCache()
+	{
+		this.trackHistory = null;
 	}
 
 	async replaceTrackHistory(track, maxPoints = this.trackMaxPoints)
 	{
 		const gapMinutes = Number(this.homey.settings.get('journeyGapMinutes')) || 30;
-		const stored = splitTrack(track, gapMinutes * 60 * 1000, maxPoints || TRACK_MAX_POINTS);
+		const stored = splitTrack(
+			track,
+			gapMinutes * 60 * 1000,
+			maxPoints || TRACK_MAX_POINTS,
+			{ normalized: true },
+		);
 		// Archive first: an interrupted write can temporarily duplicate points, which readTrack
 		// removes, rather than losing the previous active journey.
 		await this.setStoreValue('trackArchive', stored.archive);
 		await this.setStoreValue('track', stored.active);
+		this.trackHistory = stored.points;
 	}
 
 	/**
@@ -734,10 +742,7 @@ module.exports = class UserDevice extends Homey.Device
 		const track = this.getTrackHistory();
 		// OwnTracks flushes fixes that were queued while offline, so a report isn't always
 		// newer than the last one recorded.
-		const last = track.reduce(
-			(newest, point) => (!newest || (point.timestamp || 0) > (newest.timestamp || 0) ? point : newest),
-			null
-		);
+		const last = track[track.length - 1] || null;
 		const speedKmh = typeof location.velocity === 'number' && Number.isFinite(location.velocity) && location.velocity > 0
 			? location.velocity
 			: 0;
@@ -749,22 +754,26 @@ module.exports = class UserDevice extends Homey.Device
 			return;
 		}
 
-		track.push({
+		const point = {
 			lat: location.lat,
 			lon: location.lon,
 			accuracy: location.accuracy,
 			velocity: location.velocity,
 			timestamp: location.timestamp || Date.now(),
-		});
-		// The map joins the points in stored order, so a late fix inserted at the end would
-		// otherwise draw a line back to where the user was at the time.
-		track.sort((first, second) => (first.timestamp || 0) - (second.timestamp || 0));
-		while (track.length > this.trackMaxPoints)
+		};
+		const nextTrack = [...track];
+		const pointTimestamp = point.timestamp || 0;
+		let insertionIndex = nextTrack.length;
+		while (insertionIndex > 0
+			&& (nextTrack[insertionIndex - 1].timestamp || 0) > pointTimestamp)
 		{
-			track.shift();
+			insertionIndex--;
 		}
+		// Keep late fixes in timestamp order without sorting the whole track again.
+		nextTrack.splice(insertionIndex, 0, point);
+		if (nextTrack.length > this.trackMaxPoints) nextTrack.splice(0, nextTrack.length - this.trackMaxPoints);
 
-		await this.replaceTrackHistory(track);
+		await this.replaceTrackHistory(nextTrack);
 	}
 
 	/**

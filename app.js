@@ -12,7 +12,7 @@ const { getHeapStatistics } = require('v8');
 const { zoneDurationMs } = require('./lib/zoneFlow');
 const { createConnector, CONNECTION_METHOD_HTTP } = require('./lib/connectors');
 const {
-	buildJourneys, clearTileMemoryCache, initializeTileCache, getRenderStats, getTileStats,
+	buildRecentJourneys, clearTileMemoryCache, initializeTileCache, getRenderStats, getTileStats,
 } = require('./lib/mapImage');
 
 const SETTINGS_KEYS = [
@@ -41,6 +41,8 @@ const PERSISTED_LOGS_KEY = 'persistentLogs';
 const LOG_PERSIST_DELAY_MS = 1000;
 const WIDGET_MAX_JOURNEYS = 6;
 const WIDGET_MAX_JOURNEY_POINTS = 80;
+const MAX_LOCATION_STATE_KEYS = 256;
+const MAX_PROCESSED_LOCATION_IDS = 100;
 // How long a shared zone is protected from being auto-disabled after it was first sent to a
 // phone, so a waypoints export the phone had already prepared can't undo the new zone.
 const WAYPOINT_DELIVERY_GRACE_MS = 5 * 60 * 1000;
@@ -49,10 +51,14 @@ const WAYPOINT_DELIVERY_GRACE_MS = 5 * 60 * 1000;
 function thinJourneyPoints(points)
 {
 	if (points.length <= WIDGET_MAX_JOURNEY_POINTS) return points;
-	const stride = Math.ceil(points.length / WIDGET_MAX_JOURNEY_POINTS);
-	const thinned = points.filter((point, index) => index % stride === 0);
-	const last = points[points.length - 1];
-	if (thinned[thinned.length - 1] !== last) thinned.push(last);
+	const thinned = [];
+	const lastIndex = points.length - 1;
+	for (let index = 0; index < WIDGET_MAX_JOURNEY_POINTS - 1; index++)
+	{
+		const sourceIndex = Math.round((index * lastIndex) / (WIDGET_MAX_JOURNEY_POINTS - 1));
+		thinned.push(points[sourceIndex]);
+	}
+	thinned.push(points[lastIndex]);
 	return thinned;
 }
 
@@ -76,11 +82,13 @@ module.exports = class MyApp extends Homey.App
 		this.personEnteredZoneCard = this.homey.flow.getTriggerCard('person_entered_zone');
 		this.personLeftZoneCard = this.homey.flow.getTriggerCard('person_left_zone');
 		this._registerTimedPersonZoneCards();
-		this.lastLocations = new Map();
 		this.locationUpdateQueues = new Map();
 		this.processedLocationIds = new Map();
 		this.mqttWaypointSyncSignatures = new Map();
 		this.mqttActiveTopics = new Set();
+		this.mqttPublishedCardSignatures = new Map();
+		this.mqttCardVersions = new Map();
+		this.waypointRevision = 0;
 		this.connectionStatus = { connected: false, connecting: true, method: null, error: null };
 		this.memoryWarningPromise = null;
 		await initializeTileCache(this.homey.settings);
@@ -94,12 +102,12 @@ module.exports = class MyApp extends Homey.App
 
 		// Safety net: a bad connector config (e.g. an invalid MQTT port) must never be able to
 		// crash the whole app process via an uncaught exception or unhandled rejection.
-		process.on('unhandledRejection', (err) => this._logError('Unhandled rejection', err));
-		process.on('uncaughtException', (err) => this._logError('Uncaught exception', err));
-		this.homey.on('mem_warn', () =>
-		{
-			this._onMemoryWarning();
-		});
+		this.onUnhandledRejection = (err) => this._logError('Unhandled rejection', err);
+		this.onUncaughtException = (err) => this._logError('Uncaught exception', err);
+		this.onHomeyMemoryWarning = () => this._onMemoryWarning();
+		process.on('unhandledRejection', this.onUnhandledRejection);
+		process.on('uncaughtException', this.onUncaughtException);
+		this.homey.on('mem_warn', this.onHomeyMemoryWarning);
 
 		this.homey.setTimeout(async () =>
 		{
@@ -148,6 +156,21 @@ module.exports = class MyApp extends Homey.App
 			clearTimeout(this.logPersistTimer);
 			this.logPersistTimer = null;
 		}
+		if (this.onUnhandledRejection) process.off('unhandledRejection', this.onUnhandledRejection);
+		if (this.onUncaughtException) process.off('uncaughtException', this.onUncaughtException);
+		if (this.onHomeyMemoryWarning) this.homey.off('mem_warn', this.onHomeyMemoryWarning);
+		if (this.connector)
+		{
+			this.connector.removeAllListeners();
+			await this.connector.disconnect();
+			this.connector = null;
+		}
+		this.locationUpdateQueues.clear();
+		this.processedLocationIds.clear();
+		this.mqttWaypointSyncSignatures.clear();
+		this.mqttActiveTopics.clear();
+		this.mqttPublishedCardSignatures.clear();
+		this.mqttCardVersions.clear();
 		await this._persistLogs();
 	}
 
@@ -175,8 +198,17 @@ module.exports = class MyApp extends Homey.App
 	async _reduceMemoryUse()
 	{
 		const releasedTiles = clearTileMemoryCache();
+		this.processedLocationIds.clear();
+		this.mqttWaypointSyncSignatures.clear();
+		this.mqttActiveTopics.clear();
+		this.mqttPublishedCardSignatures.clear();
+		this.mqttCardVersions.clear();
 		const devices = this.homey.drivers.getDriver('user').getDevices();
-		devices.forEach((device) => device.pauseMapImageRefreshes());
+		devices.forEach((device) =>
+		{
+			device.releaseTrackHistoryCache();
+			device.pauseMapImageRefreshes();
+		});
 		this._logError(`Memory warning mitigation applied: released ${releasedTiles} in-memory map tile(s) and paused automatic map refreshes without deleting cached tiles or track history`);
 	}
 
@@ -330,16 +362,6 @@ module.exports = class MyApp extends Homey.App
 			throw new Error('The app is not configured for HTTP connections');
 		}
 		await this.connector.ingest(body, context);
-	}
-
-	/**
-	 * @param {string} user
-	 * @param {string} device
-	 * @returns {object|undefined} The last known location for the given user/device.
-	 */
-	getLastLocation(user, device)
-	{
-		return this.lastLocations.get(`${user}/${device}`);
 	}
 
 	/**
@@ -543,6 +565,7 @@ module.exports = class MyApp extends Homey.App
 			if (device && (typeof avatar.avatarBase64 === 'string' || avatar.avatarBase64 === null))
 			{
 				await device.setUploadedAvatar(avatar.avatarBase64);
+				this._invalidateMqttCard(device);
 			}
 		}
 
@@ -582,7 +605,11 @@ module.exports = class MyApp extends Homey.App
 			|| user.userId.toLowerCase() === userId.toLowerCase());
 		if (!importedUser) return false;
 
-		if (typeof importedUser.avatarBase64 === 'string') await device.setUploadedAvatar(importedUser.avatarBase64);
+		if (typeof importedUser.avatarBase64 === 'string')
+		{
+			await device.setUploadedAvatar(importedUser.avatarBase64);
+			this._invalidateMqttCard(device);
+		}
 		if (typeof importedUser.settings?.presenceZones === 'string')
 		{
 			await device.setSettings({ presenceZones: importedUser.settings.presenceZones });
@@ -638,10 +665,15 @@ module.exports = class MyApp extends Homey.App
 	getWidgetMapData(instanceId)
 	{
 		const gapMilliseconds = (Number(this.homey.settings.get('journeyGapMinutes')) || 30) * 60 * 1000;
-		const users = this.listTracks().map(({ track, ...user }) => ({
-			...user,
-			journeys: buildJourneys(track, gapMilliseconds)
-				.slice(0, WIDGET_MAX_JOURNEYS)
+		const users = this.homey.drivers.getDriver('user').getDevices().map((device) => ({
+			id: device.getData().id,
+			deviceId: device.__id,
+			name: device.getName(),
+			avatarBase64: device.getStoreValue('avatarBase64') || null,
+			battery: device.getCapabilityValue('measure_battery'),
+			zone: device.getCapabilityValue('zone'),
+			lastLocation: device.getStoreValue('lastLocation') || null,
+			journeys: buildRecentJourneys(device.getTrackHistory(), gapMilliseconds, WIDGET_MAX_JOURNEYS)
 				.map((journey) => ({
 					start: journey.start,
 					end: journey.end,
@@ -794,7 +826,7 @@ module.exports = class MyApp extends Homey.App
 		}
 
 		const waypoints = this.listWaypoints(device.getData().id);
-		const signature = `${topic}:${JSON.stringify(waypoints)}`;
+		const signature = `${topic}:${this.waypointRevision}`;
 		const deviceId = device.getData().id;
 		if (!force && this.mqttWaypointSyncSignatures.get(deviceId) === signature)
 		{
@@ -841,7 +873,15 @@ module.exports = class MyApp extends Homey.App
 		}
 
 		await device.setUploadedAvatar(base64);
+		this._invalidateMqttCard(device);
 		await this._publishMqttCard(device);
+	}
+
+	_invalidateMqttCard(device)
+	{
+		const deviceId = device.getData().id;
+		this.mqttCardVersions.set(deviceId, (this.mqttCardVersions.get(deviceId) || 0) + 1);
+		this.mqttPublishedCardSignatures.delete(deviceId);
 	}
 
 	/**
@@ -859,6 +899,13 @@ module.exports = class MyApp extends Homey.App
 		}
 
 		const topic = device.getStoreValue('lastTopic');
+		const deviceId = device.getData().id;
+		const signature = `${topic}:${this.mqttCardVersions.get(deviceId) || 0}:${device.getName()}`;
+		if (this.mqttPublishedCardSignatures.get(deviceId) === signature)
+		{
+			return;
+		}
+
 		const face = await device.getAvatarBase64();
 		if (!topic || !face)
 		{
@@ -870,6 +917,7 @@ module.exports = class MyApp extends Homey.App
 		const tid = device.getStoreValue('lastTrackerId') || (topicDevice && topicDevice.slice(-2).toUpperCase()) || device.getUserId().slice(-2).toUpperCase();
 		const card = { _type: 'card', tid, name: device.getName(), face };
 		this.connector.publish(cardTopic, card);
+		this.mqttPublishedCardSignatures.set(deviceId, signature);
 		this._log(`Published MQTT card: ${JSON.stringify({ topic: cardTopic, _type: card._type, tid: card.tid, name: card.name, faceBytes: Buffer.byteLength(face, 'base64') })}`);
 	}
 
@@ -919,6 +967,7 @@ module.exports = class MyApp extends Homey.App
 			this._setConnectionStatus({ connected: true, connecting: false, method, error: null });
 			this.mqttWaypointSyncSignatures.clear();
 			this.mqttActiveTopics.clear();
+			this.mqttPublishedCardSignatures.clear();
 			this._syncMqttWaypointsToAll(true);
 		});
 		this.connector.on('disconnected', () => this._setConnectionStatus({ connected: false, connecting: false, method, error: 'Disconnected from broker' }));
@@ -930,6 +979,7 @@ module.exports = class MyApp extends Homey.App
 			this._setConnectionStatus({ connected: true, connecting: false, method, error: null });
 			this.mqttWaypointSyncSignatures.clear();
 			this.mqttActiveTopics.clear();
+			this.mqttPublishedCardSignatures.clear();
 			this._syncMqttWaypointsToAll(true);
 		} catch (err)
 		{
@@ -985,7 +1035,13 @@ module.exports = class MyApp extends Homey.App
 
 	_onLocation(location)
 	{
+		const matchedDevice = this._resolveLocationDevice(location);
+		// A broad OwnTracks subscription can receive other users on the same broker. Do not
+		// allocate queue or deduplication state for devices this Homey has not paired.
+		if (matchedDevice === null) return Promise.resolve();
+
 		const key = `${location.user}/${location.device}`;
+		this._pruneLocationState(key);
 		const previous = this.locationUpdateQueues.get(key) || Promise.resolve();
 		const update = previous
 			.catch(() => undefined)
@@ -996,24 +1052,64 @@ module.exports = class MyApp extends Homey.App
 					this._log(`Ignored duplicate location report from ${key} (id=${location.messageId})`);
 					return;
 				}
-				this.lastLocations.set(key, location);
 				this._log(`Location update from ${key}: ${location.lat}, ${location.lon} at ${new Date(location.timestamp).toISOString()} (tid=${location.trackerId || 'none'}, topic=${location.topic || 'none'}, id=${location.messageId || 'none'}, trigger=${location.trigger || 'none'}, source=${location.source || 'none'}, created_at=${location.createdAt || 'none'})`);
-				await this._updateUserDevice(location);
+				await this._updateUserDevice(location, matchedDevice);
 			})
 			.catch((err) => this._logError('Failed to update user device', err));
 		this.locationUpdateQueues.set(key, update);
+		update.then(() =>
+		{
+			if (this.locationUpdateQueues.get(key) === update)
+			{
+				this.locationUpdateQueues.delete(key);
+			}
+		});
 		return update;
+	}
+
+	_resolveLocationDevice(location)
+	{
+		let driver;
+		try
+		{
+			driver = this.homey.drivers.getDriver('user');
+		} catch (err)
+		{
+			// Retained MQTT reports may arrive before Homey has initialized the driver.
+			return undefined;
+		}
+		return driver.getDevices().find((candidate) =>
+		{
+			const userId = candidate.getUserId();
+			return userId === location.user || userId === location.device;
+		}) || null;
 	}
 
 	_isDuplicateLocation(key, location)
 	{
+		this._pruneLocationState(key);
 		const identifier = location.messageId || `${location.timestamp}/${location.lat}/${location.lon}`;
-		const identifiers = this.processedLocationIds.get(key) || [];
-		if (identifiers.includes(identifier)) return true;
-		identifiers.push(identifier);
-		if (identifiers.length > 100) identifiers.shift();
+		const identifiers = this.processedLocationIds.get(key) || new Set();
+		if (identifiers.has(identifier)) return true;
+		identifiers.add(identifier);
+		while (identifiers.size > MAX_PROCESSED_LOCATION_IDS)
+		{
+			identifiers.delete(identifiers.values().next().value);
+		}
+		this.processedLocationIds.delete(key);
 		this.processedLocationIds.set(key, identifiers);
 		return false;
+	}
+
+	_pruneLocationState(key)
+	{
+		for (const state of [this.locationUpdateQueues, this.processedLocationIds])
+		{
+			while (state.size >= MAX_LOCATION_STATE_KEYS && !state.has(key))
+			{
+				state.delete(state.keys().next().value);
+			}
+		}
 	}
 
 	_registerTimedPersonZoneCards()
@@ -1242,6 +1338,7 @@ module.exports = class MyApp extends Homey.App
 	 */
 	_notifyWaypointsChanged()
 	{
+		this.waypointRevision = (this.waypointRevision || 0) + 1;
 		this.homey.api.realtime('waypoints_updated', this.listMapWaypoints());
 		this.homey.api.realtime('waypoint_configuration_updated', null);
 	}
@@ -1452,47 +1549,43 @@ module.exports = class MyApp extends Homey.App
 	 * all family members and only differentiate them via OwnTracks' "Device ID" instead.
 	 * @param {{ user: string, device: string }} location
 	 */
-	async _updateUserDevice(location)
+	async _updateUserDevice(location, matchedDevice)
 	{
 		// Retained MQTT messages can arrive the instant we subscribe, before the "user" driver
 		// has finished initializing - retry briefly instead of losing that first location.
-		let driver;
-		for (let attempt = 0; attempt < 5; attempt++)
+		let device = matchedDevice;
+		for (let attempt = 0; device === undefined && attempt < 5; attempt++)
 		{
 			try
 			{
-				driver = this.homey.drivers.getDriver('user');
-				break;
+				const driver = this.homey.drivers.getDriver('user');
+				device = driver.getDevices().find((candidate) =>
+				{
+					const userId = candidate.getUserId();
+					return userId === location.user || userId === location.device;
+				}) || null;
 			} catch (err)
 			{
 				await new Promise((resolve) => setTimeout(resolve, 500));
 			}
 		}
-		if (!driver)
+		if (!device)
 		{
 			return;
 		}
 
-		const device = driver.getDevices().find((candidate) =>
+		await device.updateFromLocation(location);
+		if (Number.isFinite(location.lat) && Number.isFinite(location.lon))
 		{
-			const userId = candidate.getUserId();
-			return userId === location.user || userId === location.device;
-		});
-		if (device)
-		{
-			await device.updateFromLocation(location);
-			if (Number.isFinite(location.lat) && Number.isFinite(location.lon))
-			{
-				this.homey.settings.set('lastMapLocation', { lat: location.lat, lon: location.lon });
-			}
-			const firstReportThisSession = location.topic && !this.mqttActiveTopics.has(location.topic);
-			if (location.topic)
-			{
-				this.mqttActiveTopics.add(location.topic);
-			}
-			this._syncMqttWaypointsToDevice(device, firstReportThisSession);
-			await this._publishMqttCard(device).catch((err) => this._logError('Failed to publish MQTT card', err));
+			this.homey.settings.set('lastMapLocation', { lat: location.lat, lon: location.lon });
 		}
+		const firstReportThisSession = location.topic && !this.mqttActiveTopics.has(location.topic);
+		if (location.topic)
+		{
+			this.mqttActiveTopics.add(location.topic);
+		}
+		this._syncMqttWaypointsToDevice(device, firstReportThisSession);
+		await this._publishMqttCard(device).catch((err) => this._logError('Failed to publish MQTT card', err));
 	}
 
 };

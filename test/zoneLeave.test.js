@@ -67,6 +67,38 @@ async function consider(device, location)
 	await device._considerZoneChange(regions, { immediateLeave });
 }
 
+test('a location report stores the phone region list and the new point', async (t) =>
+{
+	const { device, fired } = deviceFor(t, 'Home');
+	const stored = {};
+	device.getStoreValue = (key) => stored[key];
+	device.setStoreValue = async (key, value) =>
+	{
+		stored[key] = value;
+	};
+	device._getLocalTimestamp = async () => 'now';
+	device._updateSpeed = async () => {};
+	device._recordTrackPoint = async () => {};
+	device._refreshMapImage = () => {};
+	device._scheduleLocationRequest = () => {};
+	device.homey.api = { realtime() {} };
+	device.pendingLocation = null;
+
+	await device.updateFromLocation({
+		lat: 51.2,
+		lon: 6.92,
+		accuracy: 10,
+		velocity: 30,
+		regions: [],
+		timestamp: Date.now(),
+	});
+
+	assert.equal(stored.lastLocation.lat, 51.2);
+	assert.equal(stored.lastLocation.lon, 6.92);
+	assert.deepEqual(stored.lastLocation.regions, []);
+	assert.deepEqual(fired, [{ id: 'left_zone', zone: 'Home' }]);
+});
+
 test('a leave beside the circle waits for three reports, a far fix leaves at once', () =>
 {
 	assert.equal(isClearlyOutside(250, 200), false);

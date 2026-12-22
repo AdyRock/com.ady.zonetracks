@@ -43,10 +43,11 @@ async function setup(t, values)
 				async trigger(...triggerArgs)
 				{
 					const [tokens, state] = id.startsWith('person_') ? triggerArgs : triggerArgs.slice(1);
-					const matches = this.listener
-						? await Promise.all((values[id] || []).map((args) => this.listener(args, state)))
+					const configured = values[id] || [];
+					const matches = this.listener && configured.length
+						? await Promise.all(configured.map((args) => this.listener(args, state)))
 						: [true];
-					if (matches.some(Boolean)) fired.push({ id, user: tokens.user, zone: tokens.zone, durationMs: state.durationMs });
+					if (matches.some(Boolean)) fired.push({ id, user: tokens.user, zone: tokens.zone, durationMs: state && state.durationMs });
 				},
 			});
 		}
@@ -91,6 +92,20 @@ async function flush()
 }
 
 const duration = (zone, amount, unit = 'seconds') => ({ zone: { id: zone, name: zone }, duration: amount, unit });
+
+test('immediate zone cards run only for the selected zone', async (t) =>
+{
+	const { device, fired } = await setup(t, {
+		entered_zone: [{ zone: { id: 'Home', name: 'Home' } }],
+		left_zone: [{ zone: { id: 'Home', name: 'Home' } }],
+	});
+	await device._applyZones(['Home']);
+	await device._applyZones(['Work']);
+	assert.deepEqual(
+		fired.filter((event) => event.id === 'entered_zone' || event.id === 'left_zone').map((event) => [event.id, event.zone]),
+		[['entered_zone', 'Home'], ['left_zone', 'Home']],
+	);
+});
 
 test('timed entries honor seconds/minutes, deduplicate durations, and leave immediate cards unchanged', async (t) =>
 {

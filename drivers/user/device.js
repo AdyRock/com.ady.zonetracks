@@ -762,6 +762,10 @@ module.exports = class UserDevice extends Homey.Device
 		}
 		await this._updateSpeed(location.velocity);
 
+		// The phone's own region list, not the inferred zones. An empty list is what lets the
+		// waypoint fallback run; the name reportedRegions used to be declared above and the
+		// store write threw once that declaration moved into _regionsFromFix.
+		const reportedRegions = Array.isArray(location.regions) ? location.regions : [];
 		await this.setStoreValue('lastLocation', {
 			lat: location.lat,
 			lon: location.lon,

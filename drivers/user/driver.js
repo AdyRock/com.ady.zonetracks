@@ -20,12 +20,13 @@ module.exports = class UserDriver extends Homey.Driver
 		{
 			const triggerCard = this.homey.flow.getDeviceTriggerCard(cardId);
 			triggerCard.registerArgumentAutocompleteListener('zone', autocompleteZones);
-			if (cardId.endsWith('_for'))
+			triggerCard.registerRunListener(async (args, state) =>
 			{
-				triggerCard.registerRunListener(async (args, state) =>
-					selectedZoneName(args.zone) === selectedZoneName(state.zone)
-					&& zoneDurationMs(args) === state.durationMs);
-			}
+				const sameZone = selectedZoneName(args.zone) === selectedZoneName(state && state.zone);
+				return cardId.endsWith('_for')
+					? sameZone && zoneDurationMs(args) === state.durationMs
+					: sameZone;
+			});
 		}
 
 		const conditionCard = this.homey.flow.getConditionCard('zone_is');

@@ -3,7 +3,7 @@
 const Homey = require('homey');
 const { distanceMeters } = require('../../lib/geo');
 const { filterLocation } = require('../../lib/filterLocation');
-const { confirmZoneChange } = require('../../lib/confirmZones');
+const { confirmZoneChange, isClearlyOutside } = require('../../lib/confirmZones');
 const { renderUserMapImage, renderJourneyMapImage, buildRecentJourneys } = require('../../lib/mapImage');
 const { readTrack, splitTrack } = require('../../lib/trackStorage');
 const { selectedZoneName, zoneDurationMs } = require('../../lib/zoneFlow');
@@ -71,6 +71,7 @@ module.exports = class UserDevice extends Homey.Device
 	async onUninit()
 	{
 		this._clearTimedZoneEvents();
+		this._clearGraceFlush();
 		if (this.speedStaleTimer)
 		{
 			clearTimeout(this.speedStaleTimer);
@@ -93,6 +94,7 @@ module.exports = class UserDevice extends Homey.Device
 	async onDeleted()
 	{
 		this._clearTimedZoneEvents();
+		this._clearGraceFlush();
 		for (const image of [this.mapImage, ...(this.journeyImages || [])])
 		{
 			if (image)
@@ -297,6 +299,56 @@ module.exports = class UserDevice extends Homey.Device
 		}, LOCATION_REQUEST_DELAY_MS);
 	}
 
+	_regionsFromFix(location)
+	{
+		const reported = Array.isArray(location.regions) ? location.regions : [];
+		const inferred = this._findWaypointZones(location.lat, location.lon);
+		if (!reported.length || typeof location.lat !== 'number' || typeof location.lon !== 'number')
+		{
+			return reported.length ? reported : inferred;
+		}
+
+		const waypoints = this.homey.app.listWaypoints(this.getData().id);
+		const kept = reported.filter((name) =>
+		{
+			const waypoint = waypoints.find((item) => String(item.desc).toLowerCase() === String(name).toLowerCase());
+			if (!waypoint || typeof waypoint.lat !== 'number' || typeof waypoint.lon !== 'number')
+			{
+				return true;
+			}
+			const distance = distanceMeters(location.lat, location.lon, waypoint.lat, waypoint.lon);
+			return !isClearlyOutside(distance, waypoint.rad);
+		});
+		return kept.length ? kept : inferred;
+	}
+
+	_leaveIsClear(location, currentZones, proposedRegions)
+	{
+		if (typeof location.lat !== 'number' || typeof location.lon !== 'number')
+		{
+			return false;
+		}
+		const proposed = new Set(proposedRegions.map((zone) => String(zone).trim().toLowerCase()).filter(Boolean));
+		const leaving = currentZones.filter((zone) => !proposed.has(zone.toLowerCase()));
+		if (!leaving.length)
+		{
+			return false;
+		}
+		const waypoints = this.homey.app.listWaypoints(this.getData().id);
+		return leaving.every((name) =>
+		{
+			const waypoint = waypoints.find((item) => String(item.desc).toLowerCase() === name.toLowerCase());
+			if (!waypoint || typeof waypoint.lat !== 'number' || typeof waypoint.lon !== 'number')
+			{
+				return false;
+			}
+			return isClearlyOutside(
+				distanceMeters(location.lat, location.lon, waypoint.lat, waypoint.lon),
+				waypoint.rad,
+			);
+		});
+	}
+
 	_findWaypointZones(lat, lon)
 	{
 		if (typeof lat !== 'number' || typeof lon !== 'number')
@@ -356,18 +408,48 @@ module.exports = class UserDevice extends Homey.Device
 			.filter((zone) => zone && zone !== 'Unknown');
 	}
 
-	async _considerZoneChange(regions)
+	_clearGraceFlush()
+	{
+		if (this.graceFlushTimer)
+		{
+			clearTimeout(this.graceFlushTimer);
+			this.graceFlushTimer = null;
+		}
+	}
+
+	_zoneNames(value)
+	{
+		return String(value || '')
+			.split(',')
+			.map((zone) => zone.trim())
+			.filter((zone) => zone && zone.toLowerCase() !== 'unknown');
+	}
+
+	async _considerZoneChange(regions, { immediateLeave = false } = {})
 	{
 		if (Date.now() < this.zoneSyncGraceUntil)
 		{
-			// Resync to whatever the phone reports right now, without treating it as a real
-			// transition - otherwise a restart replays queued/retained reports as real flows.
+			// Resync to whatever the phone reports right now, without treating each queued
+			// report as a transition. Remember the name from before the burst and emit the
+			// net change once, when the window ends.
+			if (this.zoneBeforeGrace === undefined)
+			{
+				this.zoneBeforeGrace = this.getCapabilityValue('zone');
+			}
 			this.pendingZoneChange = null;
 			await this._applyZones(regions, { silent: true });
+			this._scheduleGraceFlush();
 			return;
 		}
 
-		const decision = confirmZoneChange(this._getCurrentZones(), regions, this.pendingZoneChange);
+		await this._flushGraceTransition();
+
+		const decision = confirmZoneChange(
+			this._getCurrentZones(),
+			regions,
+			this.pendingZoneChange,
+			{ immediate: immediateLeave },
+		);
 		this.pendingZoneChange = decision.pendingChange;
 		if (decision.shouldApply)
 		{
@@ -383,8 +465,6 @@ module.exports = class UserDevice extends Homey.Device
 		const zone = regions.length ? regions.join(', ') : 'Unknown';
 		const isHome = regions.some((region) => this._getPresenceZones().includes(region.toLowerCase()));
 		const previousZones = this._getCurrentZones();
-		const currentZoneSet = new Set(regions.map((region) => region.toLowerCase()));
-		const previousZoneSet = new Set(previousZones.map((previous) => previous.toLowerCase()));
 
 		await this.setCapabilityValue('zone', zone).catch(this.error);
 		await this.setCapabilityValue('alarm_presence', isHome).catch(this.error);
@@ -399,6 +479,47 @@ module.exports = class UserDevice extends Homey.Device
 			return;
 		}
 
+		await this._triggerZoneFlows(previousZones, regions);
+	}
+
+	_scheduleGraceFlush()
+	{
+		if (this.graceFlushTimer)
+		{
+			return;
+		}
+		const delay = Math.max(0, this.zoneSyncGraceUntil - Date.now());
+		this.graceFlushTimer = setTimeout(() =>
+		{
+			this.graceFlushTimer = null;
+			this._flushGraceTransition().catch((err) => this.error('Failed to finish startup zone resync', err));
+		}, delay);
+	}
+
+	async _flushGraceTransition()
+	{
+		if (this.zoneBeforeGrace === undefined || Date.now() < this.zoneSyncGraceUntil)
+		{
+			return;
+		}
+		const before = this._zoneNames(this.zoneBeforeGrace);
+		this.zoneBeforeGrace = undefined;
+		this._clearGraceFlush();
+		const after = this._zoneNames(this.getCapabilityValue('zone'));
+		const afterSet = new Set(after.map((zone) => zone.toLowerCase()));
+		const same = before.length === after.length
+			&& before.every((zone) => afterSet.has(zone.toLowerCase()));
+		if (same)
+		{
+			return;
+		}
+		await this._triggerZoneFlows(before, after);
+	}
+
+	async _triggerZoneFlows(previousZones, regions)
+	{
+		const currentZoneSet = new Set(regions.map((region) => region.toLowerCase()));
+		const previousZoneSet = new Set(previousZones.map((previous) => previous.toLowerCase()));
 		const enteredZones = regions.filter((current) => !previousZoneSet.has(current.toLowerCase()));
 		const leftZones = previousZones.filter((previous) => !currentZoneSet.has(previous.toLowerCase()));
 		for (const [event, zones] of [['entered', enteredZones], ['left', leftZones]])
@@ -623,13 +744,11 @@ module.exports = class UserDevice extends Homey.Device
 			return;
 		}
 
-		const reportedRegions = Array.isArray(location.regions) ? location.regions : [];
-		const regions = !reportedRegions.length
-			? this._findWaypointZones(location.lat, location.lon)
-			: reportedRegions;
+		const regions = this._regionsFromFix(location);
+		const immediateLeave = this._leaveIsClear(location, this._getCurrentZones(), regions);
 
 		// Scheduled after the zone decision so a pending change can keep the polling alive.
-		await this._considerZoneChange(regions);
+		await this._considerZoneChange(regions, { immediateLeave });
 		this._scheduleLocationRequest(location.velocity);
 		await this.setCapabilityValue('last_seen', await this._getLocalTimestamp()).catch(this.error);
 		if (typeof location.lat === 'number' && typeof location.lon === 'number')
@@ -643,6 +762,10 @@ module.exports = class UserDevice extends Homey.Device
 		}
 		await this._updateSpeed(location.velocity);
 
+		// The phone's own region list, not the inferred zones. An empty list is what lets the
+		// waypoint fallback run; the name reportedRegions used to be declared above and the
+		// store write threw once that declaration moved into _regionsFromFix.
+		const reportedRegions = Array.isArray(location.regions) ? location.regions : [];
 		await this.setStoreValue('lastLocation', {
 			lat: location.lat,
 			lon: location.lon,
